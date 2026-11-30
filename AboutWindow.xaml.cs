@@ -36,7 +36,7 @@ public partial class AboutWindow : Window
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         return version is null
-            ? "1.2.0"
+            ? "2.0.0"
             : $"{version.Major}.{version.Minor}.{version.Build}";
     }
 }

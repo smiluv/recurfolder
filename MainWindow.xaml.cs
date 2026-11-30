@@ -34,7 +34,14 @@ public partial class MainWindow : Window
     private int _fileCount;
     private int _folderCount;
     private readonly ObservableCollection<FolderNode> _roots = [];
+    private readonly ObservableCollection<FavoriteFolder> _favorites = [];
     private readonly Dictionary<FolderNode, Task> _childLoads = [];
+    private string? _lastFavoritePath;
+    private long _lastFavoriteTick;
+    private bool _favoriteMenuOnItem;
+    private bool _treeMenuOnItem;
+    private long _favoriteRefreshTick;
+    private int _favoriteRefreshGeneration;
     private bool _suppressTreeSelection;
     private string? _scannedRoot;
     private int _treeRevealGeneration;
@@ -58,6 +65,11 @@ public partial class MainWindow : Window
         computer.Children.Add(CreatePlaceholder("Reading drives…"));
         _roots.Add(computer);
         FolderTree.ItemsSource = _roots;
+        foreach (var path in FavoriteStore.Load())
+            _favorites.Add(new FavoriteFolder(path));
+        FavoritesList.ItemsSource = _favorites;
+        UpdateFavoritesChrome();
+        RequestFavoriteRefresh();
 
         Loaded += async (_, _) =>
         {
@@ -83,6 +95,12 @@ public partial class MainWindow : Window
         if (PresentationSource.FromVisual(this) is HwndSource source)
             source.AddHook(OnWindowMessage);
         ThemeManager.ApplyTitleBar(new WindowInteropHelper(this).Handle);
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        RequestFavoriteRefresh();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -376,9 +394,9 @@ public partial class MainWindow : Window
         SearchBox.Clear();
         FolderPathBox.Clear();
         Title = "RecurFolder";
-        EmptyText.Text = "Choose a folder on the left, or type a path and press Scan.";
+        EmptyText.Text = "Choose a favorite or a folder on the left, or type a path and press Scan.";
         EmptyText.Visibility = Visibility.Visible;
-        StatusText.Text = "Choose a folder on the left, type a path, or drop a folder here.";
+        StatusText.Text = "Choose a favorite or a folder on the left, type a path, or drop a folder here.";
         SetExportEnabled(false);
         UpdateEditMenu();
         FolderPathBox.Focus();
@@ -641,6 +659,11 @@ public partial class MainWindow : Window
             ExportButton_Click(ExportButton, new RoutedEventArgs());
             e.Handled = true;
         }
+        else if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            AddFavoriteButton_Click(AddFavoriteButton, new RoutedEventArgs());
+            e.Handled = true;
+        }
         else if (e.Key == Key.F1)
         {
             HelpMenu_Click(this, new RoutedEventArgs());
@@ -725,6 +748,326 @@ public partial class MainWindow : Window
         {
             EmptyText.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void AddFavoriteButton_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = FolderPathBox.Text.Trim().Trim('"');
+        if (raw.Length == 0)
+        {
+            BrowseForFavorite();
+            return;
+        }
+
+        AddFavorite(raw);
+    }
+
+    private void BrowseForFavorite()
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Add a folder to favorites",
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            AddFavorite(dialog.FolderName);
+    }
+
+    private void AddFavorite(string rawPath)
+    {
+        if (!FavoriteStore.TryNormalize(rawPath, out var path) || !FolderExists(path))
+        {
+            StatusText.Text = "That folder does not exist.";
+            return;
+        }
+
+        var existing = FindFavorite(path);
+        if (existing is not null)
+        {
+            existing.SetMissing(false);
+            ShowFavorite(existing);
+            StatusText.Text = "That folder is already in Favorites.";
+            return;
+        }
+
+        if (_favorites.Count >= FavoriteStore.MaxCount)
+        {
+            StatusText.Text = $"Favorites can hold {FavoriteStore.MaxCount} folders. Remove one to add another.";
+            return;
+        }
+
+        var favorite = new FavoriteFolder(path);
+        _favorites.Insert(0, favorite);
+        if (!SaveFavorites())
+        {
+            _favorites.Remove(favorite);
+            return;
+        }
+
+        ShowFavorite(favorite);
+        StatusText.Text = $"Added {favorite.Name} to Favorites.";
+    }
+
+    private void RemoveFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: FavoriteFolder favorite })
+            RemoveFavorite(favorite);
+    }
+
+    private void FavoriteRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (FavoritesList.SelectedItem is FavoriteFolder favorite)
+            RemoveFavorite(favorite);
+    }
+
+    private async void FavoriteOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (FavoritesList.SelectedItem is FavoriteFolder favorite)
+            await OpenFavoriteAsync(favorite);
+    }
+
+    private void FavoriteCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (FavoritesList.SelectedItem is not FavoriteFolder favorite)
+            return;
+
+        Clipboard.SetText(favorite.FullPath);
+        StatusText.Text = "Copied the folder path.";
+    }
+
+    private void RemoveFavorite(FavoriteFolder favorite)
+    {
+        var index = _favorites.IndexOf(favorite);
+        if (index < 0)
+            return;
+
+        _favorites.RemoveAt(index);
+        if (!SaveFavorites())
+        {
+            _favorites.Insert(index, favorite);
+            return;
+        }
+
+        UpdateFavoritesChrome();
+        StatusText.Text = $"Removed {favorite.Name} from Favorites.";
+    }
+
+    private async void FavoritesList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestor<Button>(e.OriginalSource as DependencyObject) is not null)
+            return;
+        if (FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext is not FavoriteFolder favorite)
+            return;
+
+        await OpenFavoriteAsync(favorite);
+    }
+
+    private void FavoritesList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) is ListBoxItem item)
+        {
+            _favoriteMenuOnItem = true;
+            item.IsSelected = true;
+            item.Focus();
+            return;
+        }
+
+        _favoriteMenuOnItem = false;
+    }
+
+    private void FavoritesList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (FavoritesList.SelectedItem is not FavoriteFolder || (Mouse.RightButton == MouseButtonState.Pressed && !_favoriteMenuOnItem))
+            e.Handled = true;
+    }
+
+    private async void FavoritesList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (FavoritesList.SelectedItem is not FavoriteFolder favorite)
+            return;
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await OpenFavoriteAsync(favorite);
+        }
+        else if (e.Key == Key.Delete)
+        {
+            e.Handled = true;
+            RemoveFavorite(favorite);
+        }
+    }
+
+    private async Task OpenFavoriteAsync(FavoriteFolder favorite)
+    {
+        var now = Environment.TickCount64;
+        if (_lastFavoritePath is not null
+            && PathsEqual(_lastFavoritePath, favorite.FullPath)
+            && now - _lastFavoriteTick < 400)
+            return;
+
+        _lastFavoritePath = favorite.FullPath;
+        _lastFavoriteTick = now;
+
+        if (!FolderExists(favorite.FullPath))
+        {
+            favorite.SetMissing(true);
+            StatusText.Text = "That folder is not available. Right-click it to remove it from Favorites.";
+            return;
+        }
+
+        favorite.SetMissing(false);
+        FolderPathBox.Text = favorite.FullPath;
+        await StartScanAsync();
+    }
+
+    private void ShowFavorite(FavoriteFolder favorite)
+    {
+        UpdateFavoritesChrome();
+        FavoritesList.UpdateLayout();
+        FavoritesList.SelectedItem = favorite;
+        FavoritesList.ScrollIntoView(favorite);
+    }
+
+    private void UpdateFavoritesChrome()
+    {
+        var count = _favorites.Count;
+        var empty = count == 0;
+        FavoritesEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        FavoritesList.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        FavoritesSummary.Text = count switch
+        {
+            0 => "Add folders you open often",
+            >= FavoriteStore.MaxCount => $"{count} saved · remove one to add another",
+            1 => "1 saved · click to open",
+            _ => $"{count} saved · click to open"
+        };
+    }
+
+    private bool SaveFavorites()
+    {
+        try
+        {
+            FavoriteStore.Save(_favorites.Select(favorite => favorite.FullPath));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = "Could not save favorites.";
+            return false;
+        }
+    }
+
+    private FavoriteFolder? FindFavorite(string path)
+    {
+        foreach (var favorite in _favorites)
+        {
+            if (PathsEqual(favorite.FullPath, path))
+                return favorite;
+        }
+
+        return null;
+    }
+
+    private void RequestFavoriteRefresh()
+    {
+        var now = Environment.TickCount64;
+        if (_favoriteRefreshTick != 0 && now - _favoriteRefreshTick < 10_000)
+            return;
+
+        _favoriteRefreshTick = now;
+        var generation = ++_favoriteRefreshGeneration;
+        var paths = _favorites.Select(favorite => favorite.FullPath).ToArray();
+        if (paths.Length == 0)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            var missing = new bool[paths.Length];
+            for (var i = 0; i < paths.Length; i++)
+                missing[i] = !FolderExists(paths[i]);
+
+            return missing;
+        }).ContinueWith(task =>
+        {
+            if (Dispatcher.HasShutdownStarted || task.Status != TaskStatus.RanToCompletion)
+                return;
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (generation != _favoriteRefreshGeneration)
+                    return;
+
+                var missing = task.Result;
+                for (var i = 0; i < paths.Length && i < _favorites.Count; i++)
+                {
+                    if (string.Equals(_favorites[i].FullPath, paths[i], StringComparison.OrdinalIgnoreCase))
+                        _favorites[i].SetMissing(missing[i]);
+                }
+            });
+        });
+    }
+
+    private static bool FolderExists(string path)
+    {
+        try
+        {
+            return Directory.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private void TreeFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (FolderTree.SelectedItem is not FolderNode node || !CanFavorite(node))
+            return;
+
+        var existing = FindFavorite(node.FullPath);
+        if (existing is null)
+            AddFavorite(node.FullPath);
+        else
+            RemoveFavorite(existing);
+    }
+
+    private void FolderTree_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject) is TreeViewItem item)
+        {
+            _treeMenuOnItem = true;
+            item.IsSelected = true;
+            item.Focus();
+            return;
+        }
+
+        _treeMenuOnItem = false;
+    }
+
+    private void FolderTree_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (Mouse.RightButton == MouseButtonState.Pressed && !_treeMenuOnItem)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (FolderTree.SelectedItem is not FolderNode node || !CanFavorite(node))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (FolderTree.ContextMenu?.Items[0] is MenuItem item)
+            item.Header = FindFavorite(node.FullPath) is null ? "Add to favorites" : "Remove from favorites";
+    }
+
+    private static bool CanFavorite(FolderNode node)
+    {
+        return node.Kind is not (FolderKind.Placeholder or FolderKind.Computer)
+            && !string.IsNullOrWhiteSpace(node.FullPath);
     }
 
     private void OnNodeExpanded(FolderNode node)

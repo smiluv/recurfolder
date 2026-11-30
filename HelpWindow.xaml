@@ -45,7 +45,17 @@
                            Text="Type or paste a path and press Scan, or press Enter in the path box. Browse opens a folder picker. You can also drop a folder onto the window. Dropping a file uses the folder that contains it."/>
                 <TextBlock Margin="0,8,0,0"
                            TextWrapping="Wrap"
-                           Text="In the tree on the left, click a folder name to scan it. The arrow only opens that branch."/>
+                           Text="In the tree on the left, click a folder name to scan it. The arrow only opens that branch. Right-click a folder to add it to Favorites, or to remove it if it is already there."/>
+
+                <TextBlock Margin="0,18,0,0"
+                           FontWeight="SemiBold"
+                           Text="Favorites"/>
+                <TextBlock Margin="0,6,0,0"
+                           TextWrapping="Wrap"
+                           Text="Favorites sit above the folder tree. They stay on this PC, so they are there the next time you open RecurFolder. Add pins the folder in the path box. If that box is empty, Add lets you browse for a folder. Ctrl+D does the same thing. Favorites holds up to 50 folders."/>
+                <TextBlock Margin="0,8,0,0"
+                           TextWrapping="Wrap"
+                           Text="Click a favorite to scan that folder. Remove one with the × on its row, the right-click menu, or Delete. Right-click can also copy its path. A folder that is no longer available is shown in italics. Drag the divider under the list if you want more of Favorites on screen."/>
 
                 <TextBlock Margin="0,18,0,0"
                            FontWeight="SemiBold"
@@ -83,7 +93,7 @@
                            Text="Start over"/>
                 <TextBlock Margin="0,6,0,8"
                            TextWrapping="Wrap"
-                           Text="Reset clears the folder path, the search, and the list."/>
+                           Text="Reset clears the folder path, the search, and the list. Favorites stay."/>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

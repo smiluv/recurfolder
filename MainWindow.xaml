@@ -22,6 +22,86 @@
         PreviewDragOver="Window_PreviewDragOver"
         PreviewDrop="Window_PreviewDrop"
         PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="FavoriteItem" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Missing}" Value="True">
+                    <Setter Property="FontStyle" Value="Italic"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="FavoriteRemoveButton" TargetType="Button">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTip" Value="Remove from favorites"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
     <DockPanel>
         <Border DockPanel.Dock="Top"
                 Background="{DynamicResource WindowBackgroundBrush}"
@@ -41,6 +121,11 @@
                         <MenuItem Header="CSV (.csv)" Tag="csv" Click="ExportMenu_Click"/>
                         <MenuItem Header="PDF (.pdf)" Tag="pdf" Click="ExportMenu_Click"/>
                     </MenuItem>
+                    <Separator/>
+                    <MenuItem Header="Add to _favorites"
+                              InputGestureText="Ctrl+D"
+                              ToolTip="Pin the folder in the path box"
+                              Click="AddFavoriteButton_Click"/>
                     <Separator/>
                     <MenuItem x:Name="ThemeMenu" Header="_Theme">
                         <MenuItem Header="_Light" Tag="Light" IsCheckable="True" Click="ThemeMenu_Click"/>
@@ -89,12 +174,12 @@
                        Foreground="{DynamicResource InkBrush}"
                        TextTrimming="CharacterEllipsis"
                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                       Text="Choose a folder on the left, type a path, or drop a folder here."/>
+                       Text="Choose a favorite or a folder on the left, type a path, or drop a folder here."/>
         </Border>
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260" MinWidth="180"/>
+                <ColumnDefinition Width="300" MinWidth="200"/>
                 <ColumnDefinition Width="5"/>
                 <ColumnDefinition Width="*" MinWidth="560"/>
             </Grid.ColumnDefinitions>
@@ -103,7 +188,136 @@
                     Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="0,0,1,0">
-                <DockPanel>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="196" MinHeight="88" MaxHeight="480"/>
+                        <RowDefinition Height="5"/>
+                        <RowDefinition Height="*" MinHeight="160"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource WindowBackgroundBrush}"
+                            BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="10,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,8,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets"
+                                               FontSize="14"
+                                               Margin="0,0,6,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource GlyphBrush}"
+                                               Text="&#xE735;"/>
+                                    <TextBlock Text="Favorites" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="FavoritesSummary"
+                                           Margin="0,2,0,0"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           Text="Add folders you open often"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button x:Name="AddFavoriteButton"
+                                    Grid.Column="1"
+                                    Content="Add"
+                                    Height="26"
+                                    MinWidth="0"
+                                    Padding="10,0"
+                                    FontSize="12"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource SecondaryButton}"
+                                    ToolTip="Add the folder in the path box. If the path is empty, browse for a folder. Ctrl+D"
+                                    Click="AddFavoriteButton_Click"/>
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="1">
+                        <ListBox x:Name="FavoritesList"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="2,2,0,2"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ItemContainerStyle="{StaticResource FavoriteItem}"
+                                 PreviewMouseLeftButtonUp="FavoritesList_PreviewMouseLeftButtonUp"
+                                 PreviewMouseRightButtonDown="FavoritesList_PreviewMouseRightButtonDown"
+                                 PreviewKeyDown="FavoritesList_PreviewKeyDown"
+                                 ContextMenuOpening="FavoritesList_ContextMenuOpening">
+                            <ListBox.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Open" Click="FavoriteOpen_Click"/>
+                                    <MenuItem Header="Remove from favorites" Click="FavoriteRemove_Click"/>
+                                    <MenuItem Header="Copy path" Click="FavoriteCopy_Click"/>
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ToolTip="{Binding Tip}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="14"
+                                                   Margin="0,0,6,0"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource GlyphBrush}"
+                                                   Text="&#xE8B7;"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding ParentPath}"
+                                                       FontSize="11"
+                                                       Opacity="0.75"
+                                                       TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasParent}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <Button Grid.Column="2"
+                                                Content="&#xE711;"
+                                                Style="{StaticResource FavoriteRemoveButton}"
+                                                Click="RemoveFavorite_Click"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="FavoritesEmpty"
+                                   Margin="16,8"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   Text="No favorites yet. Use Add, or right-click a folder in the tree."/>
+                    </Grid>
+
+                    <GridSplitter Grid.Row="2"
+                                  Height="5"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch"
+                                  Background="{DynamicResource WindowBackgroundBrush}"
+                                  ResizeDirection="Rows"
+                                  ResizeBehavior="PreviousAndNext"
+                                  ShowsPreview="False"
+                                  Cursor="SizeNS"/>
+
+                    <DockPanel Grid.Row="3">
                     <Border DockPanel.Dock="Top"
                             Background="{DynamicResource WindowBackgroundBrush}"
                             BorderBrush="{DynamicResource LineBrush}"
@@ -125,7 +339,14 @@
                               ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               ScrollViewer.VerticalScrollBarVisibility="Auto"
                               PreviewMouseLeftButtonUp="FolderTree_PreviewMouseLeftButtonUp"
-                              PreviewKeyDown="FolderTree_PreviewKeyDown">
+                              PreviewMouseRightButtonDown="FolderTree_PreviewMouseRightButtonDown"
+                              PreviewKeyDown="FolderTree_PreviewKeyDown"
+                              ContextMenuOpening="FolderTree_ContextMenuOpening">
+                        <TreeView.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Add to favorites" Click="TreeFavorite_Click"/>
+                            </ContextMenu>
+                        </TreeView.ContextMenu>
                         <TreeView.Resources>
                             <Style x:Key="FolderTreeItem" TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                 <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
@@ -157,7 +378,8 @@
                             </HierarchicalDataTemplate>
                         </TreeView.ItemTemplate>
                     </TreeView>
-                </DockPanel>
+                    </DockPanel>
+                </Grid>
             </Border>
 
             <GridSplitter Grid.Column="1"
@@ -438,7 +660,7 @@
                                    TextAlignment="Center"
                                    FontSize="13"
                                    Foreground="{DynamicResource MutedBrush}"
-                                   Text="Choose a folder on the left, or type a path and press Scan."/>
+                                   Text="Choose a favorite or a folder on the left, or type a path and press Scan."/>
 
                         <StackPanel x:Name="ScanOverlay"
                                     Width="280"
